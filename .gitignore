@@ -1,0 +1,8 @@
+node_modules/
+.pnpm-store/
+main.js
+styles.css
+*.map
+coverage/
+.DS_Store
+data.json

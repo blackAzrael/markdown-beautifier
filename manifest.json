@@ -1,0 +1,9 @@
+{
+    "id": "markdown-beautifier",
+    "name": "Markdown Beautifier",
+    "version": "0.4.0",
+    "minAppVersion": "1.6.0",
+    "description": "个人专属高颜值工作室插件：内置智能多彩文件与文件夹图标（含右键自定义、标签页与标题图标联动）、H1~H6 炫彩标题与自动编号、极光光晕、手账信纸、多色胶囊标签、Cmd+T 时钟问候主页与阅读统计栏。",
+    "author": "dengli",
+    "isDesktopOnly": false
+}
