@@ -1516,6 +1516,11 @@ body.mb-enabled.mb-file-icons {
             color: var(--mb-item-icon-color, var(--text-muted)) !important;
             transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1);
 
+            &::before {
+                display: none !important;
+                content: none !important;
+            }
+
             svg.svg-icon {
                 width: 15.5px !important;
                 height: 15.5px !important;
@@ -1537,6 +1542,37 @@ body.mb-enabled.mb-file-icons {
             > .nav-folder-title:hover
             > .tree-item-icon.collapse-icon.mb-tree-folder-icon {
             transform: scale(1.08) !important;
+        }
+    }
+}
+
+/* Mobile & iOS Sidebar WebView touch comfort proportions for File Explorer icons */
+body.is-mobile.mb-enabled.mb-file-icons,
+body.is-sidebar-web-view.mb-enabled.mb-file-icons {
+    .workspace-leaf-content[data-type="file-explorer"] {
+        .nav-file-title,
+        .nav-folder:not(.mod-root) > .nav-folder-title {
+            padding-top: 7px !important;
+            padding-bottom: 7px !important;
+            padding-inline-start: 28px !important;
+        }
+
+        .nav-file-title > .mb-tree-file-icon,
+        .nav-folder:not(.mod-root)
+            > .nav-folder-title
+            > .tree-item-icon.collapse-icon.mb-tree-folder-icon {
+            margin-inline-start: -21px !important;
+            width: 18px !important;
+            height: 18px !important;
+
+            svg.svg-icon {
+                width: 16.5px !important;
+                height: 16.5px !important;
+            }
+
+            .mb-emoji-glyph {
+                font-size: 15px;
+            }
         }
     }
 }

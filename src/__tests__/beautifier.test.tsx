@@ -176,6 +176,64 @@ describe("v0.4.0 Native Smart File, Folder, Tab & Title Icon System", () => {
         expect(explorer.querySelector(".mb-tree-file-icon")).toBeNull();
         explorer.remove();
     });
+
+    it("decorates File Explorer inside an isolated iOS mobile sidebar Document (is-sidebar-web-view)", () => {
+        const iosSidebarDoc = document.implementation.createHTMLDocument("sidebar-left");
+        iosSidebarDoc.body.classList.add("is-mobile", "is-phone", "is-sidebar-web-view");
+
+        const mobileDrawerRoot = iosSidebarDoc.createElement("div");
+        mobileDrawerRoot.innerHTML = `
+            <div class="workspace-leaf-content" data-type="file-explorer">
+                <div class="nav-folder">
+                    <div class="nav-folder-title" data-path="开发笔记/note/waf">
+                        <div class="tree-item-icon collapse-icon"><svg></svg></div>
+                        <div class="nav-folder-title-content">waf</div>
+                    </div>
+                </div>
+                <div class="nav-file">
+                    <div class="nav-file-title" data-path="备忘录/工作/季度巡检.md">
+                        <div class="nav-file-title-content">季度巡检</div>
+                    </div>
+                </div>
+            </div>
+        `;
+        iosSidebarDoc.body.appendChild(mobileDrawerRoot);
+
+        const mobileExplorerLeaf = {
+            getViewState: () => ({ type: "file-explorer" }),
+            containerEl: mobileDrawerRoot,
+            view: {
+                containerEl: mobileDrawerRoot.querySelector(
+                    '.workspace-leaf-content[data-type="file-explorer"]'
+                ),
+            },
+        };
+
+        const mockMobileApp = {
+            workspace: {
+                leftSplit: { containerEl: mobileDrawerRoot },
+                getLeavesOfType: (t: string) =>
+                    t === "file-explorer" ? [mobileExplorerLeaf] : [],
+                iterateAllLeaves: (cb: (leaf: any) => void) => cb(mobileExplorerLeaf),
+            },
+        };
+
+        const manager = new FileIconManager(mockMobileApp as any);
+        manager.refreshAll();
+
+        // Both CSS variables/classes and icons must be injected into the child iOS sidebar Document
+        expect(iosSidebarDoc.body.classList.contains("mb-file-icons")).toBe(true);
+        expect(iosSidebarDoc.getElementById("mb-dynamic-theme-vars")).not.toBeNull();
+        expect(
+            iosSidebarDoc.querySelector(".mb-tree-folder-icon")?.innerHTML
+        ).toContain('data-icon="shield-check"');
+        expect(
+            iosSidebarDoc.querySelector(".mb-tree-file-icon")?.innerHTML
+        ).toContain('data-icon="shield-check"');
+
+        manager.destroy();
+        expect(iosSidebarDoc.querySelector(".mb-tree-file-icon")).toBeNull();
+    });
 });
 
 describe("StyleManager & Four-Tab SettingsView", () => {

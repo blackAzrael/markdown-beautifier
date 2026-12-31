@@ -9,6 +9,7 @@ import {
     normalizeStoredColor,
     resolveFileOrFolderIcon,
 } from "@/services/fileIconResolver";
+import { StyleManager } from "@/services/styleManager";
 
 const QUICK_EMOJIS = [
     "📌",
@@ -276,6 +277,11 @@ export class IconPickerModal extends Modal {
     }
 
     public onOpen(): void {
+        // Ensure iOS `is-native-sheet` child WebView document receives `--mb-h1..h6` theme variables
+        const modalDoc = this.modalEl.ownerDocument || document;
+        if (modalDoc !== document) {
+            new StyleManager().applyToDocument(useBeautifierStore.getState().settings, modalDoc);
+        }
         this.titleEl.setText("🎨 设置专属图标与配色");
         this.modalEl.addClass("mb-icon-picker-dialog");
         this.contentEl.empty();

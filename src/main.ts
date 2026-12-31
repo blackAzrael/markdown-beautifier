@@ -16,7 +16,10 @@ import {
 } from "@/services/headingNumberingExtension";
 import { PersonalHomeManager } from "@/services/personalHomeManager";
 import { ReadingMetaBarManager } from "@/services/readingMetaBarManager";
-import { StyleManager } from "@/services/styleManager";
+import {
+    collectAllWorkspaceDocuments,
+    StyleManager,
+} from "@/services/styleManager";
 import { IconPickerModal } from "@/ui/IconPickerModal";
 import { BeautifierSettingTab } from "@/ui/SettingTab";
 
@@ -258,10 +261,9 @@ export default class MarkdownBeautifierPlugin extends Plugin {
 
     private applyStylesEverywhere(): void {
         const { settings } = useBeautifierStore.getState();
-        this.styleManager.applyToDocument(settings, document);
-        this.popoutDocs.forEach((doc) => {
+        for (const doc of collectAllWorkspaceDocuments(this.app, this.popoutDocs)) {
             this.styleManager.applyToDocument(settings, doc);
-        });
+        }
     }
 
     private refreshAllEditorDecorations(): void {
@@ -277,8 +279,9 @@ export default class MarkdownBeautifierPlugin extends Plugin {
         this.personalHome?.destroy();
         this.readingMetaBar?.destroy();
         this.fileIconManager?.destroy();
-        this.styleManager.cleanup(document);
-        this.popoutDocs.forEach((doc) => this.styleManager.cleanup(doc));
+        for (const doc of collectAllWorkspaceDocuments(this.app, this.popoutDocs)) {
+            this.styleManager.cleanup(doc);
+        }
         this.popoutDocs.clear();
         this.trackedViews.clear();
     }

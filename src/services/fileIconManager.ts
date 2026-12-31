@@ -3,6 +3,7 @@ import { App, MarkdownView, setIcon } from "obsidian";
 import { useBeautifierStore } from "@/data/store";
 import { CustomFileIconRule } from "@/data/types";
 import { ResolvedItemIcon, resolveFileOrFolderIcon } from "@/services/fileIconResolver";
+import { collectAllWorkspaceDocuments, StyleManager } from "@/services/styleManager";
 import { IconPickerModal } from "@/ui/IconPickerModal";
 
 const ICONIC_COLOR_TO_SLOT: Record<string, string> = {
@@ -43,7 +44,9 @@ function renderIconIntoElement(
 
 export class FileIconManager {
     private app: App;
-    private explorerObservers = new Map<HTMLElement, MutationObserver>();
+    private styleManager = new StyleManager();
+    private observedRoots = new Map<HTMLElement, MutationObserver>();
+    private mainBodyObserver: MutationObserver | null = null;
     private rafId: number | null = null;
     private isApplyingDom = false;
 
@@ -52,6 +55,7 @@ export class FileIconManager {
     }
 
     public start(): void {
+        this.ensureMainBodySidebarWebViewObserver();
         this.refreshAll();
     }
 
@@ -71,6 +75,7 @@ export class FileIconManager {
         if (this.isApplyingDom) return;
         this.isApplyingDom = true;
         try {
+            this.syncStylesAcrossWorkspaceDocuments();
             this.ensureExplorerObservers();
             this.decorateFileExplorers();
             this.decorateWorkspaceTabs();
@@ -78,6 +83,114 @@ export class FileIconManager {
         } finally {
             this.isApplyingDom = false;
         }
+    }
+
+    /**
+     * On Obsidian iOS (1.11+ Native Chrome), `workspace.leftSplit.containerEl` is moved
+     * asynchronously into a separate child `Window` / `Document` (`body.is-sidebar-web-view`)
+     * and toggles `has-sidebar-web-view` on the main `document.body`.
+     * Watching `document.body` ensures we immediately sync CSS variables & decorate icons
+     * the instant the mobile sidebar WebView finishes mounting.
+     */
+    private ensureMainBodySidebarWebViewObserver(): void {
+        if (this.mainBodyObserver || typeof document === "undefined" || !document.body) {
+            return;
+        }
+        let hadSidebarWebView = document.body.classList.contains("has-sidebar-web-view");
+        this.mainBodyObserver = new MutationObserver(() => {
+            if (this.isApplyingDom) return;
+            const hasNow = document.body.classList.contains("has-sidebar-web-view");
+            if (hasNow !== hadSidebarWebView) {
+                hadSidebarWebView = hasNow;
+                this.scheduleRefresh();
+            }
+        });
+        this.mainBodyObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ["class"],
+        });
+    }
+
+    private syncStylesAcrossWorkspaceDocuments(): void {
+        const { settings } = useBeautifierStore.getState();
+        const docs = collectAllWorkspaceDocuments(this.app);
+        for (const doc of docs) {
+            if (doc !== document) {
+                this.styleManager.applyToDocument(settings, doc);
+            }
+        }
+    }
+
+    /**
+     * Collects all File Explorer DOM containers across BOTH desktop main/popout documents
+     * AND iPhone/iPad separate mobile drawer WebViews (`is-sidebar-web-view`),
+     * via `workspace.getLeavesOfType("file-explorer")`, `iterateAllLeaves`, and multi-doc queries.
+     */
+    private getFileExplorerContainers(): HTMLElement[] {
+        const found = new Set<HTMLElement>();
+        const ws = this.app.workspace as any;
+
+        if (typeof ws?.getLeavesOfType === "function") {
+            const leaves = ws.getLeavesOfType("file-explorer") as any[];
+            for (const leaf of leaves) {
+                const viewContainer = leaf?.view?.containerEl as HTMLElement | undefined;
+                if (viewContainer) found.add(viewContainer);
+                const leafEl = leaf?.containerEl as HTMLElement | undefined;
+                const inner = leafEl?.querySelector?.<HTMLElement>(
+                    '.workspace-leaf-content[data-type="file-explorer"]'
+                );
+                if (inner) found.add(inner);
+            }
+        }
+
+        if (typeof ws?.iterateAllLeaves === "function") {
+            ws.iterateAllLeaves((leaf: any) => {
+                if (leaf?.getViewState?.()?.type === "file-explorer") {
+                    const viewContainer = leaf?.view?.containerEl as HTMLElement | undefined;
+                    if (viewContainer) found.add(viewContainer);
+                    const leafEl = leaf?.containerEl as HTMLElement | undefined;
+                    const inner = leafEl?.querySelector?.<HTMLElement>(
+                        '.workspace-leaf-content[data-type="file-explorer"]'
+                    );
+                    if (inner) found.add(inner);
+                }
+            });
+        }
+
+        for (const doc of collectAllWorkspaceDocuments(this.app)) {
+            doc.querySelectorAll<HTMLElement>(
+                '.workspace-leaf-content[data-type="file-explorer"]'
+            ).forEach((el) => found.add(el));
+        }
+
+        return Array.from(found);
+    }
+
+    /**
+     * Collects roots to watch with `MutationObserver`, including:
+     * - Each File Explorer container itself
+     * - Mobile / desktop `leftSplit.containerEl` and `file-explorer` `leaf.containerEl`
+     *   so deferred views (`isDeferred`) or mobile drawer tab switches trigger decoration immediately.
+     */
+    private getObservableExplorerRoots(): HTMLElement[] {
+        const roots = new Set<HTMLElement>(this.getFileExplorerContainers());
+        const ws = this.app.workspace as any;
+
+        const leftSplitEl = ws?.leftSplit?.containerEl as HTMLElement | undefined;
+        if (leftSplitEl) {
+            roots.add(leftSplitEl);
+        }
+
+        if (typeof ws?.iterateAllLeaves === "function") {
+            ws.iterateAllLeaves((leaf: any) => {
+                if (leaf?.getViewState?.()?.type === "file-explorer") {
+                    const leafEl = leaf?.containerEl as HTMLElement | undefined;
+                    if (leafEl) roots.add(leafEl);
+                }
+            });
+        }
+
+        return Array.from(roots);
     }
 
     /**
@@ -132,7 +245,6 @@ export class FileIconManager {
             // Ignore missing or unreadable iconic config
         }
 
-        // Disable Iconic via Obsidian's official plugin manager so in-memory community-plugins.json stays clean
         try {
             if (isIconicCurrentlyEnabled && typeof pluginsMgr?.disablePluginAndSave === "function") {
                 await pluginsMgr.disablePluginAndSave("iconic");
@@ -141,14 +253,15 @@ export class FileIconManager {
             // Ignore if plugin manager is unavailable in test mocks
         }
 
-        // Unwrap any leftover `.iconic-title-wrapper` in currently open views
-        document.querySelectorAll<HTMLElement>(".iconic-title-wrapper").forEach((wrapper) => {
-            const titleEl = wrapper.querySelector<HTMLElement>(".inline-title");
-            if (titleEl && wrapper.parentElement) {
-                wrapper.parentElement.insertBefore(titleEl, wrapper);
-            }
-            wrapper.remove();
-        });
+        for (const doc of collectAllWorkspaceDocuments(this.app)) {
+            doc.querySelectorAll<HTMLElement>(".iconic-title-wrapper").forEach((wrapper) => {
+                const titleEl = wrapper.querySelector<HTMLElement>(".inline-title");
+                if (titleEl && wrapper.parentElement) {
+                    wrapper.parentElement.insertBefore(titleEl, wrapper);
+                }
+                wrapper.remove();
+            });
+        }
 
         await store.updateSettings({
             customFileIcons: mergedCustom,
@@ -157,22 +270,17 @@ export class FileIconManager {
     }
 
     private ensureExplorerObservers(): void {
-        const explorerContents = Array.from(
-            document.querySelectorAll<HTMLElement>(
-                '.workspace-leaf-content[data-type="file-explorer"]'
-            )
-        );
+        const targetRoots = this.getObservableExplorerRoots();
 
-        // Clean up observers for detached file-explorer leaves
-        for (const [el, obs] of this.explorerObservers.entries()) {
-            if (!explorerContents.includes(el) || !el.isConnected) {
+        for (const [el, obs] of this.observedRoots.entries()) {
+            if (!targetRoots.includes(el) || !el.isConnected) {
                 obs.disconnect();
-                this.explorerObservers.delete(el);
+                this.observedRoots.delete(el);
             }
         }
 
-        for (const explorerEl of explorerContents) {
-            if (this.explorerObservers.has(explorerEl)) continue;
+        for (const rootEl of targetRoots) {
+            if (this.observedRoots.has(rootEl)) continue;
 
             const observer = new MutationObserver((mutations) => {
                 if (this.isApplyingDom) return;
@@ -194,14 +302,14 @@ export class FileIconManager {
                 }
             });
 
-            observer.observe(explorerEl, {
+            observer.observe(rootEl, {
                 childList: true,
                 subtree: true,
                 attributes: true,
                 attributeFilter: ["class", "data-path"],
             });
 
-            this.explorerObservers.set(explorerEl, observer);
+            this.observedRoots.set(rootEl, observer);
         }
     }
 
@@ -214,11 +322,14 @@ export class FileIconManager {
             return;
         }
 
-        const explorerEls = document.querySelectorAll<HTMLElement>(
-            '.workspace-leaf-content[data-type="file-explorer"]'
-        );
+        const explorerEls = this.getFileExplorerContainers();
 
         explorerEls.forEach((explorerEl) => {
+            const ownerDoc = explorerEl.ownerDocument || document;
+            if (ownerDoc !== document && !ownerDoc.body.classList.contains("mb-file-icons")) {
+                this.styleManager.applyToDocument(settings, ownerDoc);
+            }
+
             // 1. Decorate non-root folders
             const folderTitles = explorerEl.querySelectorAll<HTMLElement>(
                 ".nav-folder:not(.mod-root) > .nav-folder-title[data-path]"
@@ -262,7 +373,7 @@ export class FileIconManager {
                     ":scope > .mb-tree-file-icon"
                 );
                 if (!iconHolder) {
-                    iconHolder = document.createElement("div");
+                    iconHolder = ownerDoc.createElement("div");
                     iconHolder.className = "tree-item-icon mb-tree-file-icon";
                     titleEl.insertBefore(iconHolder, titleEl.firstChild);
                 }
@@ -274,16 +385,18 @@ export class FileIconManager {
     }
 
     private cleanupFileExplorers(): void {
-        document.querySelectorAll<HTMLElement>(".mb-tree-file-icon").forEach((el) => el.remove());
-        document
-            .querySelectorAll<HTMLElement>(".tree-item-icon.collapse-icon.mb-tree-folder-icon")
-            .forEach((collapseEl) => {
+        for (const doc of collectAllWorkspaceDocuments(this.app)) {
+            doc.querySelectorAll<HTMLElement>(".mb-tree-file-icon").forEach((el) => el.remove());
+            doc.querySelectorAll<HTMLElement>(
+                ".tree-item-icon.collapse-icon.mb-tree-folder-icon"
+            ).forEach((collapseEl) => {
                 collapseEl.classList.remove("mb-tree-folder-icon");
                 delete collapseEl.dataset.mbIconSig;
                 collapseEl.style.removeProperty("--mb-item-icon-color");
                 collapseEl.innerHTML = "";
                 setIcon(collapseEl, "right-triangle");
             });
+        }
     }
 
     private decorateWorkspaceTabs(): void {
@@ -343,6 +456,7 @@ export class FileIconManager {
             const filePath = view?.file?.path;
             if (!view || !filePath) return;
 
+            const ownerDoc = view.containerEl.ownerDocument || document;
             const resolved = resolveFileOrFolderIcon(filePath, false, false, settings);
             const modeRoots = view.containerEl.querySelectorAll<HTMLElement>(
                 ".markdown-source-view, .markdown-reading-view"
@@ -357,7 +471,6 @@ export class FileIconManager {
                     return;
                 }
 
-                // Deduplicate any stale rails in this modeRoot
                 const existingRails = Array.from(
                     modeRoot.querySelectorAll<HTMLElement>(".mb-title-icon-rail")
                 );
@@ -371,22 +484,26 @@ export class FileIconManager {
                 }
 
                 if (!validRail) {
-                    validRail = document.createElement("div");
+                    validRail = ownerDoc.createElement("div");
                     validRail.className = "mb-title-icon-rail";
                     validRail.setAttribute("contenteditable", "false");
 
-                    const badge = document.createElement("div");
+                    const badge = ownerDoc.createElement("div");
                     badge.className = "mb-title-icon-badge";
                     badge.setAttribute("role", "button");
                     badge.setAttribute("tabindex", "-1");
                     badge.setAttribute("title", "点击自定义当前笔记专属图标与配色");
-                    badge.addEventListener("mousedown", (e) => {
+                    badge.addEventListener("click", (e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         const livePath = view.file?.path;
                         if (livePath) {
                             new IconPickerModal(this.app, livePath, false).open();
                         }
+                    });
+                    badge.addEventListener("mousedown", (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
                     });
 
                     validRail.appendChild(badge);
@@ -403,12 +520,14 @@ export class FileIconManager {
     }
 
     private cleanupInlineTitles(): void {
-        document.querySelectorAll<HTMLElement>(".mb-title-icon-rail").forEach((el) => el.remove());
-        document
-            .querySelectorAll<HTMLElement>(".inline-title[data-mb-title-icon]")
-            .forEach((el) => {
-                delete el.dataset.mbTitleIcon;
-            });
+        for (const doc of collectAllWorkspaceDocuments(this.app)) {
+            doc.querySelectorAll<HTMLElement>(".mb-title-icon-rail").forEach((el) => el.remove());
+            doc.querySelectorAll<HTMLElement>(".inline-title[data-mb-title-icon]").forEach(
+                (el) => {
+                    delete el.dataset.mbTitleIcon;
+                }
+            );
+        }
     }
 
     public destroy(): void {
@@ -416,14 +535,15 @@ export class FileIconManager {
             window.cancelAnimationFrame(this.rafId);
             this.rafId = null;
         }
-        for (const obs of this.explorerObservers.values()) {
+        this.mainBodyObserver?.disconnect();
+        this.mainBodyObserver = null;
+        for (const obs of this.observedRoots.values()) {
             obs.disconnect();
         }
-        this.explorerObservers.clear();
+        this.observedRoots.clear();
         this.cleanupFileExplorers();
         this.cleanupInlineTitles();
 
-        // Restore workspace tab icons
         if (typeof this.app.workspace?.iterateAllLeaves === "function") {
             this.app.workspace.iterateAllLeaves((leaf) => {
                 const tabHeaderEl = (leaf as any).tabHeaderEl as HTMLElement | undefined;

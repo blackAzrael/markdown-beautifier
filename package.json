@@ -1,6 +1,6 @@
 {
     "name": "obsidian-markdown-beautifier",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "description": "Personal customizable Markdown styling & typography beautifier for Obsidian.",
     "main": "main.js",
     "type": "module",

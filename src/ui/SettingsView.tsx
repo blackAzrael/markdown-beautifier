@@ -63,7 +63,7 @@ export default function SettingsView(): ReactElement {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div>
                     <h2 style={{ margin: "0 0 4px 0" }}>
-                        Markdown Beautifier v0.4.0（个人专属高颜值工作室）
+                        Markdown Beautifier v0.4.1（个人专属高颜值工作室）
                     </h2>
                     <div className="mb-row-desc">
                         集炫彩排版、原生智能多彩文件图标、手账信纸、极光氛围与仪式感挂件于一体，零第三方图标插件依赖。

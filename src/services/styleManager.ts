@@ -1,3 +1,5 @@
+import { App } from "obsidian";
+
 import { HIGHLIGHT_PRESETS } from "@/data/presets";
 import { BeautifierSettings, FontPresetId } from "@/data/types";
 
@@ -65,6 +67,47 @@ function resolveFontStack(settings: BeautifierSettings): string | null {
     return FONT_STACKS[settings.fontPreset] ?? null;
 }
 
+/**
+ * Collects all live `Document` instances managed by Obsidian's workspace, including:
+ * - Main `window.document`
+ * - Desktop popout windows
+ * - Obsidian iOS / Android separate child WebViews (`is-sidebar-web-view` for left/right mobile drawers)
+ */
+export function collectAllWorkspaceDocuments(
+    app?: App,
+    extraDocs?: Iterable<Document>
+): Set<Document> {
+    const docs = new Set<Document>();
+    if (typeof document !== "undefined") {
+        docs.add(document);
+    }
+    if (extraDocs) {
+        for (const d of extraDocs) {
+            if (d?.body && d?.head) docs.add(d);
+        }
+    }
+    const ws = app?.workspace as any;
+    if (!ws) return docs;
+
+    for (const split of [ws.leftSplit, ws.rightSplit, ws.rootSplit, ws.floatingSplit]) {
+        const doc = split?.containerEl?.ownerDocument as Document | undefined;
+        if (doc?.body && doc?.head) {
+            docs.add(doc);
+        }
+    }
+
+    if (typeof ws.iterateAllLeaves === "function") {
+        ws.iterateAllLeaves((leaf: any) => {
+            const leafDoc = leaf?.containerEl?.ownerDocument as Document | undefined;
+            if (leafDoc?.body && leafDoc?.head) docs.add(leafDoc);
+            const viewDoc = leaf?.view?.containerEl?.ownerDocument as Document | undefined;
+            if (viewDoc?.body && viewDoc?.head) docs.add(viewDoc);
+        });
+    }
+
+    return docs;
+}
+
 export function buildDynamicCssVariables(settings: BeautifierSettings): string {
     const hl = HIGHLIGHT_PRESETS[settings.highlightPreset] ?? HIGHLIGHT_PRESETS["warm-gold"];
     const bgAlpha = Math.max(3, Math.min(28, settings.headingBgOpacity));
@@ -114,13 +157,24 @@ body.theme-dark, .theme-dark {
 
 export class StyleManager {
     public applyToDocument(settings: BeautifierSettings, doc: Document = document): void {
-        let styleEl = doc.getElementById(DYNAMIC_STYLE_ID) as HTMLStyleElement | null;
-        if (!styleEl) {
-            styleEl = doc.createElement("style");
-            styleEl.id = DYNAMIC_STYLE_ID;
-            doc.head.appendChild(styleEl);
+        if (!doc?.head || !doc?.body) return;
+
+        const nextCss = buildDynamicCssVariables(settings);
+        const existingEl = doc.getElementById(DYNAMIC_STYLE_ID) as HTMLStyleElement | null;
+
+        // Replace the <style> node when content changes so Obsidian Mobile's WeakMap-based
+        // child WebView style cloner (`is-sidebar-web-view` / `is-native-sheet`) re-clones fresh vars
+        if (!existingEl) {
+            const freshEl = doc.createElement("style");
+            freshEl.id = DYNAMIC_STYLE_ID;
+            freshEl.textContent = nextCss;
+            doc.head.appendChild(freshEl);
+        } else if (existingEl.textContent !== nextCss) {
+            const freshEl = doc.createElement("style");
+            freshEl.id = DYNAMIC_STYLE_ID;
+            freshEl.textContent = nextCss;
+            existingEl.replaceWith(freshEl);
         }
-        styleEl.textContent = buildDynamicCssVariables(settings);
 
         const body = doc.body;
         body.classList.remove(...BODY_FEATURE_CLASSES);
@@ -180,7 +234,7 @@ export class StyleManager {
         if (settings.enableDesignerCallouts) body.classList.add("mb-designer-callouts");
         if (settings.enableFocusDimming) body.classList.add("mb-focus-dimming");
 
-        // v0.4.0 Native File, Folder, Tab & Title Icon System classes
+        // v0.4.0+ Native File, Folder, Tab & Title Icon System classes
         if (settings.enableFileIcons) {
             body.classList.add("mb-file-icons");
             if (settings.enableTabIcons) body.classList.add("mb-tab-icons");
@@ -189,6 +243,7 @@ export class StyleManager {
     }
 
     public cleanup(doc: Document = document): void {
+        if (!doc?.head || !doc?.body) return;
         doc.getElementById(DYNAMIC_STYLE_ID)?.remove();
         doc.body.classList.remove(...BODY_FEATURE_CLASSES);
     }
